@@ -85,13 +85,27 @@ try {
   // World-readable hand-in: the copying process's umask can strip the other-read
   // bit (a local run here produced 0660 copies and a 0640 dossier), and a passing
   // local run alone does not prove the grader can read what it was handed. Walk
-  // the output tree and set files 0644 / directories 0755 before exiting.
+  // the output tree and set files 0644 / subdirectories 0755 before exiting.
+  // Never chmod the output root itself: in the grader /output is writable but
+  // owned by another user, so chmodSync('/output') throws EPERM and the whole
+  // run exits 1 before any file is fixed (reproduced locally as user nobody
+  // against a root-owned 0777 output dir: EPERM at exactly that call). The
+  // subdirectories and files below it are ones this process just created, so
+  // chmod on those is ours to make.
   const makeReadable = (dir: string): void => {
-    chmodSync(dir, 0o755);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) makeReadable(path);
-      else if (entry.isFile()) chmodSync(path, 0o644);
+      if (entry.isDirectory()) {
+        // Best effort on directories: one that already existed under /output
+        // before this run may belong to another user too, and its mode is not
+        // what the grader reads — the files inside are, and those stay strict.
+        try {
+          chmodSync(path, 0o755);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+        }
+        makeReadable(path);
+      } else if (entry.isFile()) chmodSync(path, 0o644);
     }
   };
   makeReadable(out);
