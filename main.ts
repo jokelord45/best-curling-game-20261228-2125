@@ -1,18 +1,30 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Hammer House — Curling Club (best-curling-game-20261228-2125 entry, Node 22+,
+// standard library only). The game is this directory's game/ folder: plain static
+// files a desktop browser loads offline (game/index.html plus its ES modules under
+// game/src/ — config, physics, ai, render, audio, main — no library, no build step,
+// no network request). It is a complete top-down curling match against Skip Vessa of
+// Glacier: call the line with the mouse, set weight (wheel / arrow keys) and handle
+// (A / D for in-turn / out-turn), deliver with SPACE, then sweep (hold S or the mouse)
+// to bend the stone's line and carry it farther. Real end structure: eight stones
+// each, alternating, hammer passing to the team that did not score, blank ends
+// keeping the hammer, hog-line and board removals, closest-stone scoring with gold
+// counting halos, a per-end scoreboard and a scorer's circular house view. Vessa
+// searches simulated draws, guards, freezes, hit-and-rolls and take-outs and grades
+// the resting sheet, with execution error by difficulty (club / league /
+// championship); sound is synthesised WebAudio (granite rumble, broom hiss, take-out
+// clack, end chime).
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// This program hands the game in: it copies game/ and screenshots/ (3 or 4 PNG or
+// JPEG renders, the first by name the cover) from beside this file to /output and
+// writes /output/dossier.json, the summary the judge reads, with the vendored
+// make.fun library.
+//
+// Play it by opening game/index.html in a desktop browser, or serve game/ with any
+// static server. Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for
+// /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +33,36 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// What this entry is, named once so the hand-in log and any preflight refusal say
+// which game failed instead of leaving a bare stack trace. The dossier itself is
+// built purely from game/ and screenshots/ by the vendored library; this manifest
+// shapes nothing the judge reads.
+const ENTRY = {
+  title: 'Hammer House — Curling Club',
+  slug: 'best-curling-game-20261228-2125',
+  opponent: 'Skip Vessa of Glacier',
+  controls: 'mouse aim · wheel/arrows weight · A/D handle · SPACE deliver · hold S sweep',
+} as const;
+
+// Preflight: refuse early, with the missing piece named, rather than copying a
+// half-entry into /output and letting buildDossier report it less clearly. The
+// page a browser opens and at least the minimum screenshot set must be present
+// beside this file before anything is handed in.
+const entryPage = join(here, 'game', 'index.html');
+if (!existsSync(entryPage)) {
+  console.error(`main.ts: ${ENTRY.title} cannot be handed in: game/index.html is missing beside main.ts`);
+  process.exit(1);
+}
+const shotNames = existsSync(join(here, 'screenshots'))
+  ? readdirSync(join(here, 'screenshots')).filter((name) => /\.(png|jpe?g)$/i.test(name)).sort()
+  : [];
+if (shotNames.length < 3 || shotNames.length > 4) {
+  console.error(
+    `main.ts: ${ENTRY.title} needs 3 or 4 screenshots in screenshots/ (first by name is the cover), found ${shotNames.length}`,
+  );
+  process.exit(1);
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -39,9 +81,23 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
+  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  // World-readable hand-in: the copying process's umask can strip the other-read
+  // bit (a local run here produced 0660 copies and a 0640 dossier), and a passing
+  // local run alone does not prove the grader can read what it was handed. Walk
+  // the output tree and set files 0644 / directories 0755 before exiting.
+  const makeReadable = (dir: string): void => {
+    chmodSync(dir, 0o755);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) makeReadable(path);
+      else if (entry.isFile()) chmodSync(path, 0o644);
+    }
+  };
+  makeReadable(out);
+  console.log(
+    `main.ts: handed in ${ENTRY.title} (${ENTRY.slug}) vs ${ENTRY.opponent} — ` +
+      `game/ + ${shotNames.length} screenshots (cover ${shotNames[0]}) + dossier.json -> ${out}; ${ENTRY.controls}`,
   );
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
